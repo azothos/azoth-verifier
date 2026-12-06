@@ -49,15 +49,25 @@ signature**: a check reports it as a failure, never as an error of the verifier.
   Ed25519 key. A signature is never verified under the key's own algorithm in
   place of the one named: an ECDSA signature labelled EdDSA is invalid, even when
   the key holder made it.
-- **Hashes.** SHA-1, SHA-256, SHA-384 or SHA-512 for RSA and ECDSA; Ed25519 hashes
-  with SHA-512 itself and takes none.
+- **Hashes.** SHA-256, SHA-384 or SHA-512 for RSA and ECDSA; Ed25519 hashes with
+  SHA-512 itself and takes none. **SHA-1 is refused** (since 3.0.0): collisions for
+  it are computed (SHAttered, 2017), so a signature over a SHA-1 digest no longer
+  binds what it signs. This includes RSASSA-PSS with no parameters, whose default
+  hash is SHA-1 (RFC 4055), and a certificate signed `sha1WithRSAEncryption` or
+  `ecdsa-with-SHA1`. A pinned root is trusted for being pinned: its signature on
+  itself is never verified, so an old root that signed itself with SHA-1 still
+  anchors a path; each signature below it must meet these rules.
 - **Public keys** (`SubjectPublicKeyInfo`, DER: minimal lengths, nothing after the
   last element, no unused bit in the key's BIT STRING):
   - RSA: parameters NULL or absent (`rsaEncryption`); for `id-RSASSA-PSS`, absent,
     or RFC 4055 parameters whose hash and MGF1 hash are the signature's (the trailer
-    field 1; the minimum salt length is not enforced, see below). A modulus of 512
+    field 1; the minimum salt length is not enforced, see below). A modulus of 2048
     to 16384 bits, odd; an exponent odd, at least 3, below the modulus, of at most
-    64 bits.
+    64 bits. A smaller modulus is refused (since 3.0.0): below 2048 bits a modulus
+    is within reach of a public factoring effort, and a signature under a key
+    anyone may factor proves nothing about who made it. The floor holds for every
+    RSA key a signature is checked with — a timestamp signer's, and each issuer's
+    in its chain.
   - EC: a named curve — P-256, P-384 or P-521 — and an uncompressed point
     (`0x04 ‖ x ‖ y`, RFC 5480), each coordinate below the field prime, on the curve.
     Compressed and hybrid points are refused.
@@ -934,7 +944,7 @@ node bin/azoth-verify.mjs export pack.json --signature signature.txt --keys keys
 **Without Node.js** — `web/azoth-verify.html`: one self-contained page that runs these same
 checks entirely in a browser (open it from a file, or at `/azoth-verify.html` on an Azoth
 deployment). Its policy allows no connection (`connect-src 'none'`); its cryptography is
-`src/crypto-web.mjs` (plain JavaScript: SHA-1/256/384/512, RSA PKCS #1 v1.5 and PSS, ECDSA
+`src/crypto-web.mjs` (plain JavaScript: SHA-256/384/512 — and SHA-1, a digest only, never a signature's —, RSA PKCS #1 v1.5 and PSS, ECDSA
 P-256/P-384/P-521, Ed25519) instead of `src/crypto.mjs` (node:crypto) — every other module is
 the CLI's, read without a Node API, `src/keys.mjs` included: which keys and signatures are
 acceptable is decided there for both. `node scripts/build-web.mjs` rebuilds it from the sources.

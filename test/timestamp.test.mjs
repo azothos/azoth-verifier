@@ -36,18 +36,20 @@ const oid = (dotted) => {
 const utf8 = (s) => der(0x0c, [...new TextEncoder().encode(s)]);
 const utc = (d) => der(0x17, [...new TextEncoder().encode(`${d.toISOString().slice(2, 19).replace(/[-:T]/g, '')}Z`)]);
 const SHA256_WITH_RSA = seq(oid('1.2.840.113549.1.1.11'), [0x05, 0x00]);
+const SHA1_WITH_RSA = seq(oid('1.2.840.113549.1.1.5'), [0x05, 0x00]);
 const name = (cn) => seq(set(seq(oid('2.5.4.10'), utf8('Example PKI'))), set(seq(oid('2.5.4.3'), utf8(cn))));
 
 let serial = 1;
-/** An RSA SHA-256 certificate of `subject`'s `key`, signed by `issuerKey` in `issuer`'s name. */
-function certificate(subject, issuer, key, issuerKey) {
+/** An RSA certificate of `subject`'s `key`, signed by `issuerKey` in `issuer`'s name (SHA-256, or `hash`). */
+function certificate(subject, issuer, key, issuerKey, hash = 'sha256') {
+  const alg = hash === 'sha1' ? SHA1_WITH_RSA : SHA256_WITH_RSA;
   const tbs = seq(
-    der(0xa0, der(0x02, [2])), der(0x02, [serial++]), SHA256_WITH_RSA, name(issuer),
+    der(0xa0, der(0x02, [2])), der(0x02, [serial++]), alg, name(issuer),
     seq(utc(new Date(Date.now() - 86_400_000)), utc(new Date(Date.now() + 86_400_000))), name(subject),
     key.export({ type: 'spki', format: 'der' }),
   );
-  const signature = sign('sha256', Uint8Array.from(tbs), issuerKey);
-  return parseCertificate(seq(tbs, SHA256_WITH_RSA, der(0x03, [0, ...signature])));
+  const signature = sign(hash, Uint8Array.from(tbs), issuerKey);
+  return parseCertificate(seq(tbs, alg, der(0x03, [0, ...signature])));
 }
 
 const rsa = () => generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -104,4 +106,22 @@ test('a look-alike of the root, or a CA1 forged under its key, never reaches the
 test('a loop of certificates is no path; an anchor inside it ends one', () => {
   assert.equal(ends(certificationPath(leaf, [caA, caB], [])), 'none');
   assert.equal(ends(certificationPath(leaf, [caA, caB], [caB])), 'trusted:CA B');
+});
+
+test('every signature of the path meets « Keys and signatures »: no SHA-1, no RSA key under 2048 bits', () => {
+  // A CA1 signed by the root with SHA-1: the path cannot pass through it, pinned root or not.
+  const ca1Sha1 = certificate('CA1', ROOT, ca1Key.publicKey, g4.privateKey, 'sha1');
+  assert.equal(ends(certificationPath(tsa, [ca1Sha1], [root])), 'none');
+  // An issuer whose RSA key is under 2048 bits signs nothing the path accepts — however genuine its signature.
+  const weak = generateKeyPairSync('rsa', { modulusLength: 1024 });
+  const weakCa1 = certificate('CA1', ROOT, weak.publicKey, g4.privateKey);
+  const underWeak = certificate('TSA', 'CA1', tsaKey.publicKey, weak.privateKey);
+  assert.equal(ends(certificationPath(underWeak, [weakCa1], [root])), 'none');
+  // A pinned root is trusted for being pinned: its own SHA-1 signature on itself is never read.
+  const oldRoot = certificate(ROOT, ROOT, g4.publicKey, g4.privateKey, 'sha1');
+  const pinned = certificationPath(tsa, [ca1], [oldRoot]);
+  assert.equal(pinned?.trusted, true);
+  assert.equal(pinned?.end, oldRoot);
+  // Not pinned, that root is no self-signed end: its signature on itself is SHA-1.
+  assert.equal(ends(certificationPath(tsa, [ca1, oldRoot], [])), 'none');
 });

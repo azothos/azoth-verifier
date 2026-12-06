@@ -83,7 +83,7 @@ export function signatureScheme(oid, params, digestHash = null) {
   if (oid === '1.2.840.10045.2.1' && digestHash) return { scheme: 'ecdsa', hash: digestHash };
   if (oid === ED25519) return { scheme: 'ed25519', hash: null };
   if (oid === RSA_PSS) {
-    // RSASSA-PSS-params (RFC 4055; absent: the defaults, SHA-1). Both cryptographies compute MGF1
+    // RSASSA-PSS-params (RFC 4055; absent: the defaults, SHA-1 — which keys.mjs then refuses). Both cryptographies compute MGF1
     // with the signature's hash, so a mask on another hash is refused rather than misread; the salt
     // length is recovered when verifying.
     const p = pssParams(params && params.tag === 0x30 ? params : null);

@@ -3,6 +3,28 @@
 All notable changes to `@azothos/verifier`. The version follows [Semantic Versioning](https://semver.org/);
 the compatibility policy is in [`README.md`](README.md#compatibility).
 
+## 3.0.0 — 2026-12-01
+
+### Changed (breaking)
+
+- **SHA-1 signs nothing.** A signature computed over SHA-1 is invalid wherever a check meets one: a timestamp
+  token's SignerInfo, and each certificate of its chain (`sha1WithRSAEncryption`, `ecdsa-with-SHA1`, RSASSA-PSS with
+  no parameters, whose default hash is SHA-1). Collisions for SHA-1 are computed (SHAttered, 2017), so a signature
+  over it no longer binds what it signs. A pinned root is still trusted for being pinned: its signature on itself is
+  never read, so an old root that signed itself with SHA-1 still anchors a path — each signature below it must meet
+  the rules. Not pinned, such a root no longer ends a path as an untrusted self-signed root.
+- **An RSA key has 2048 bits at least.** A signature under a smaller modulus is invalid (it was 512 bits): below 2048
+  bits a modulus is within reach of a public factoring effort, and a signature under a key anyone may factor proves
+  nothing about who made it. The floor holds for every RSA key a signature is checked with — a timestamp signer's and
+  each issuer's in its chain.
+
+A dossier that passed with 2.x can fail with 3.0.0 only if its timestamp, or a certificate of its timestamp's chain,
+was signed with SHA-1 or under an RSA key of fewer than 2048 bits. No Azoth producer made one: Azoth's own signatures
+are Ed25519, and the timestamp authority its documentation recommends signs with RSA-4096 and SHA-256/384, from the
+responder to the root. A dossier timestamped by an authority a workspace named itself (« qualified ») or by an
+operator's own authority (« local ») is the case to check before upgrading. `HASHES` and `RSA_MODULUS_BITS` in
+`src/keys.mjs`; [`SPEC.md`](SPEC.md), « Keys and signatures ».
+
 ## 2.4.1 — 2026-11-23
 
 What 2.4.0 holds, published. The 2.4.0 snapshot was refused by the export's own secret scan before it reached the

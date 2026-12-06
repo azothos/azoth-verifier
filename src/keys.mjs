@@ -18,9 +18,13 @@
  *   - the scheme is the key's: rsa-pkcs1 an rsaEncryption key; rsa-pss an rsaEncryption key or an
  *     id-RSASSA-PSS key (whose parameters, when present, must name the signature's hash for both the
  *     digest and MGF1); ecdsa an id-ecPublicKey key on P-256, P-384 or P-521; ed25519 an Ed25519 key;
- *   - a hash among sha1, sha256, sha384, sha512 (Ed25519 takes none: one given is ignored);
- *   - RSA: a modulus of 512 to 16384 bits, odd; an exponent odd, at least 3, below the modulus, at
- *     most 64 bits; a signature of exactly the modulus' length, below the modulus (RFC 8017 §8.1.2, §8.2.2);
+ *   - a hash among sha256, sha384, sha512 (Ed25519 takes none: one given is ignored). SHA-1 is read
+ *     (an RSASSA-PSS key or signature with no parameters names it) but signs nothing here: collisions
+ *     for it are computed (SHAttered, 2017), and a signature over SHA-1 no longer binds what it signs;
+ *   - RSA: a modulus of 2048 to 16384 bits, odd; an exponent odd, at least 3, below the modulus, at
+ *     most 64 bits; a signature of exactly the modulus' length, below the modulus (RFC 8017 §8.1.2, §8.2.2).
+ *     Below 2048 bits a modulus is within reach of a public factoring effort, and a key anyone may
+ *     factor proves nothing about who signed;
  *   - ECDSA: an uncompressed point (RFC 5480), on its curve, coordinates below the field prime; a
  *     DER `SEQUENCE { INTEGER r, INTEGER s }`, both in [1, n − 1];
  *   - Ed25519: a 32-byte key in its canonical encoding (RFC 8032 §5.1.3) with no parameters; a
@@ -96,7 +100,10 @@ function algorithm(n) {
 
 // ── Hashes and RSASSA-PSS parameters (RFC 4055) ──────────────────────────────
 
-export const HASHES = ['sha1', 'sha256', 'sha384', 'sha512'];
+/** The hashes a signature may be computed over (SPEC.md, « Keys and signatures »): never SHA-1. */
+export const HASHES = ['sha256', 'sha384', 'sha512'];
+/** The smallest and the largest RSA modulus a signature is verified under, in bits. */
+export const RSA_MODULUS_BITS = Object.freeze({ min: 2048, max: 16384 });
 const HASH_OF = {
   '1.3.14.3.2.26': 'sha1', '2.16.840.1.101.3.4.2.1': 'sha256', '2.16.840.1.101.3.4.2.2': 'sha384', '2.16.840.1.101.3.4.2.3': 'sha512',
 };
@@ -188,7 +195,7 @@ export function readPublicKey(spki) {
     const e = uint(ne[1]);
     if (n === null || e === null) return null;
     const modBits = bitLength(n);
-    if (modBits < 512 || modBits > 16384 || !(n & 1n) || e < 3n || !(e & 1n) || e >= n || bitLength(e) > 64) return null;
+    if (modBits < RSA_MODULUS_BITS.min || modBits > RSA_MODULUS_BITS.max || !(n & 1n) || e < 3n || !(e & 1n) || e >= n || bitLength(e) > 64) return null;
     return { type: alg.oid === RSA ? 'rsa' : 'rsa-pss', n, e, size: Math.ceil(modBits / 8), bytes: { n: magnitude(ne[0]), e: magnitude(ne[1]) }, pss };
   }
   if (alg.oid === EC) {

@@ -37,7 +37,7 @@ test('digests equal node:crypto for every length, sha1 to sha512', () => {
 
 test('RSA PKCS #1 v1.5, every hash: accepted as signed, refused once altered', () => {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  for (const hash of ['sha1', 'sha256', 'sha384', 'sha512']) {
+  for (const hash of ['sha256', 'sha384', 'sha512']) {
     const signature = Uint8Array.from(sign(hash, data, privateKey));
     for (const [name, impl] of IMPLEMENTATIONS) {
       const key = { scheme: 'rsa-pkcs1', hash, spki: spki(publicKey) };
@@ -161,8 +161,13 @@ test("a signature checked under a scheme that is not its key's fails in both", (
   ]);
 });
 
-test('hashes: SHA-1 to SHA-512, named, for RSA and ECDSA', () => {
+test('hashes: SHA-256 to SHA-512, named, for RSA and ECDSA — never SHA-1', () => {
   expectAll([
+    // SHA-1 signs nothing (SPEC « Keys and signatures »): a valid signature over it is refused, whatever the scheme.
+    ['an RSA PKCS #1 SHA-1 signature', { scheme: 'rsa-pkcs1', hash: 'sha1', spki: spki(rsa.publicKey), signature: Uint8Array.from(sign('sha1', data, rsa.privateKey)) }, false],
+    ['an RSA PSS SHA-1 signature', { scheme: 'rsa-pss', hash: 'sha1', spki: spki(rsa.publicKey), signature: Uint8Array.from(sign('sha1', data, { key: rsa.privateKey, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 20 })) }, false],
+    ['an ECDSA SHA-1 signature', { scheme: 'ecdsa', hash: 'sha1', spki: spki(ec.publicKey), signature: Uint8Array.from(sign('sha1', data, { key: ec.privateKey, dsaEncoding: 'der' })) }, false],
+    ['the same key, SHA-256', { scheme: 'rsa-pkcs1', hash: 'sha256', spki: spki(rsa.publicKey), signature: rsaSig }, true],
     ['an RSA MD5 signature', { scheme: 'rsa-pkcs1', hash: 'md5', spki: spki(rsa.publicKey), signature: Uint8Array.from(sign('md5', data, rsa.privateKey)) }, false],
     ['an ECDSA SHA3-256 signature', { scheme: 'ecdsa', hash: 'sha3-256', spki: spki(ec.publicKey), signature: Uint8Array.from(sign('sha3-256', data, { key: ec.privateKey, dsaEncoding: 'der' })) }, false],
     ['ECDSA with no hash named', { scheme: 'ecdsa', hash: undefined, spki: spki(ec.publicKey), signature: ecSig }, false],
@@ -269,8 +274,21 @@ test("verifyEd25519: an x that is not a canonical Ed25519 key is false, never an
   ]) assert.equal(verdict(impl => impl.verifyEd25519(xx, data, signature), label), expected, label);
 });
 
+test('RSA: a modulus of 2048 bits at least — a smaller key is refused by both, however well it signed', () => {
+  const sized = (bits) => generateKeyPairSync('rsa', { modulusLength: bits });
+  const [k1024, k2047, k2048] = [sized(1024), sized(2047), sized(2048)];
+  const pssSigned = (k) => Uint8Array.from(sign('sha256', data, { key: k.privateKey, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 }));
+  expectAll([
+    ['PKCS #1 under a 1024-bit key', { scheme: 'rsa-pkcs1', hash: 'sha256', spki: spki(k1024.publicKey), signature: Uint8Array.from(sign('sha256', data, k1024.privateKey)) }, false],
+    ['PSS under a 1024-bit key', { scheme: 'rsa-pss', hash: 'sha256', spki: spki(k1024.publicKey), signature: pssSigned(k1024) }, false],
+    ['PKCS #1 under a 2047-bit key', { scheme: 'rsa-pkcs1', hash: 'sha256', spki: spki(k2047.publicKey), signature: Uint8Array.from(sign('sha256', data, k2047.privateKey)) }, false],
+    ['PKCS #1 under a 2048-bit key', { scheme: 'rsa-pkcs1', hash: 'sha256', spki: spki(k2048.publicKey), signature: Uint8Array.from(sign('sha256', data, k2048.privateKey)) }, true],
+    ['PSS under a 2048-bit key', { scheme: 'rsa-pss', hash: 'sha256', spki: spki(k2048.publicKey), signature: pssSigned(k2048) }, true],
+  ]);
+});
+
 test('altered keys and signatures: a boolean from both, the same one', () => {
-  const pssKey = generateKeyPairSync('rsa-pss', { modulusLength: 1024, hashAlgorithm: 'sha256', mgf1HashAlgorithm: 'sha256', saltLength: 32 });
+  const pssKey = generateKeyPairSync('rsa-pss', { modulusLength: 2048, hashAlgorithm: 'sha256', mgf1HashAlgorithm: 'sha256', saltLength: 32 });
   const p384 = generateKeyPairSync('ec', { namedCurve: 'P-384' });
   const vectors = [
     { scheme: 'rsa-pkcs1', hash: 'sha256', spki: spki(rsa.publicKey), signature: rsaSig },

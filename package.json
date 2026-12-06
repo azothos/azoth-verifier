@@ -1,6 +1,6 @@
 {
   "name": "@azothos/verifier",
-  "version": "2.4.1",
+  "version": "3.0.0",
   "description": "Verify Azoth OS evidence dossiers, signed JSON evidence packs and call receipts offline: zero dependencies, no network, no code shared with the producer",
   "type": "module",
   "bin": {
