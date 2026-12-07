@@ -5,7 +5,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7sMC+RMA2LbtStXsP0Ju/IDSQiepJtQOn6jLHmv1wW4='; style-src 'sha256-lHxxUH+Eb0EhJvdmeItoNjOkKxQgrF37I3kwoL0CNYo='; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-hhjnkK9dAnUcAbyGMS/NE5EgNFbRb3iBMYTrrBO5buE='; style-src 'sha256-PlyASavyr5oZeabDeeV/d5XhTuUgy3IOeB/wo9Rq8Gw='; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Azoth verifier — offline</title>
 <style>/* SPDX-FileCopyrightText: 2026 Beweird SAS */
@@ -29,10 +29,14 @@ li code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size
 .pass { color: var(--pass); } .warn { color: var(--warn); } .fail { color: var(--fail); }
 li.pass, li.warn, li.fail { color: var(--fg); }
 li.pass strong { color: var(--pass); } li.warn strong { color: var(--warn); } li.fail strong { color: var(--fail); }
+.langs { display: flex; gap: 6px; margin: 0; align-self: flex-end; }
+.langs button { margin-top: 0; padding: 4px 12px; border: 1px solid var(--line); background: transparent; color: var(--fg); font-weight: 500; }
+.langs button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
 </style>
 </head>
 <body>
 <main>
+  <p id="langs" class="langs" role="group" aria-label="Language"><button type="button" data-lang="en" lang="en" aria-pressed="true">English</button><button type="button" data-lang="fr" lang="fr" aria-pressed="false">Français</button></p>
   <h1 data-t="title">Azoth verifier — offline</h1>
   <p class="lead" data-t="lead"></p>
   <label for="dossier" data-t="dossier"></label>
@@ -1793,12 +1797,14 @@ M.signature = (() => {
  * dossier ships vouches only for itself, so a signature under it alone fails. From format 2 the
  * signed claims also commit what the dossier covers — its kind, the chain's head at export, the
  * count and range of the entries it lists, the filters of the export — and evidence.json must
- * match them.
+ * match them. When the claims carry `manifest` — the sha256 of manifest.json's exact bytes — the manifest's
+ * own fields (format_version, generated_at, regulatory_mapping_version), which root_hash does not cover, are
+ * bound too: a manifest.json edited after signing fails. Without it they are not signed, and that is said.
  *
  * Zero dependencies, zero network, no Azoth code: the rules are SPEC.md's, reimplemented here;
  * the cryptography is crypto.mjs's (node:crypto, or the web verifier's).
  */
-const { base64url, fromBase64, fromUtf8, utf8 } = M.bytes;
+const { base64url, fromBase64, fromUtf8, hex, utf8 } = M.bytes;
 const { digest, verifyEd25519 } = M.crypto;
 const { keyTrustAt } = M.keys;
 
@@ -1913,6 +1919,7 @@ function verifyDossierSignature(files, rootHash, { keys = null, pack = null } = 
     return fail(`${SIGNATURE_FILE}: claims must be { v: 1 | 2, ws, root: sha256 hex, iat: seconds, … }`);
   }
   if (claims.v === 2 && !wellFormedV2(claims)) return fail(`${SIGNATURE_FILE}: format 2 claims must carry kind, head ({ seq, hash } or null), entries ({ count, first, last }) and filters (scalars)`);
+  if (claims.manifest !== undefined && !HEX64.test(String(claims.manifest))) return fail(`${SIGNATURE_FILE}: the manifest claim must be manifest.json’s sha256, in hex`);
   if (claims.root !== rootHash) return fail('the signature bears on another root_hash than this manifest’s');
   if (typeof pack?.workspaceId === 'string' && pack.workspaceId !== claims.ws) return fail(`signed for workspace ${claims.ws}, but evidence.json is workspace ${pack.workspaceId}’s`);
   if (platform && claims.ws !== 'platform') return fail('a platform package is signed by Azoth’s platform key (claims ws "platform")');
@@ -1948,10 +1955,34 @@ function verifyDossierSignature(files, rootHash, { keys = null, pack = null } = 
   } else {
     out.push(...verifyCoverage(claims, pack));
   }
+  out.push(...verifyManifestClaim(claims, files));
   return out;
 }
 
-return { SIGNATURE_FILE, DOSSIER_KINDS, kindOf, coverageOf, carried, wellFormedV2, verifyCoverage, verifyDossierSignature };
+const shown = v => (typeof v === 'string' || typeof v === 'number' ? String(v) : 'absent');
+
+/**
+ * What the signature says of manifest.json itself. root_hash covers the files the manifest lists, not the manifest's
+ * own fields; the claim `manifest` (the sha256 of its exact bytes) binds them. Present: PASS when manifest.json is the
+ * one signed, byte for byte, else FAIL. Absent (a dossier signed before the claim existed): a warning that says those
+ * fields are not signed. Called once the signature itself verified.
+ */
+function verifyManifestClaim(claims, files) {
+  const id = 'signature.manifest';
+  if (claims.manifest === undefined) {
+    return [{ id, ok: true, level: 'warn', detail: 'the signature binds every file the manifest lists, not manifest.json’s own fields: its generated_at, format_version and regulatory_mapping_version are not signed (a dossier signed before azoth-verify 3.1.0’s format) — an edit to them would go unnoticed; the evidence they describe is bound' }];
+  }
+  const raw = files['manifest.json'];
+  if (!raw) return [{ id, ok: false, detail: 'the signature commits a manifest.json the dossier does not carry' }];
+  if (hex(digest('sha256', raw)) !== claims.manifest) {
+    return [{ id, ok: false, detail: 'manifest.json is not the one signed: it was changed after signing — its date, format, mapping version or the files it lists' }];
+  }
+  let m = null;
+  try { m = JSON.parse(fromUtf8(raw)); } catch { m = null; }
+  return [{ id, ok: true, detail: `manifest.json is the one signed, byte for byte: generated_at ${shown(m?.generated_at)}, format_version ${shown(m?.format_version)}, regulatory_mapping_version ${shown(m?.regulatory_mapping_version)}` }];
+}
+
+return { SIGNATURE_FILE, DOSSIER_KINDS, kindOf, coverageOf, carried, wellFormedV2, verifyCoverage, verifyDossierSignature, verifyManifestClaim };
 })();
 M.pricing = (() => {
 // SPDX-FileCopyrightText: 2026 Beweird SAS
@@ -3568,7 +3599,7 @@ const TEXT = {
     keys: 'The workspace\'s published keys (keys.jwks.json, from /api/proof/keys/<workspace> — for a platform package, /api/proof/platform-keys) — required: a dossier verifies only under a key you chose, never one it ships',
     run: 'Verify', pass: 'PASS', warn: 'NOTE', fail: 'FAIL', ok: 'VERIFIED — everything is intact.', ko: 'FAILED — something does not verify.',
     nothing: 'Choose a dossier or an evidence pack, or paste a receipt.', noKeys: 'A receipt is checked against the workspace\'s keys: give a dossier that holds them, or keys.jwks.json.',
-    unreadable: 'Unreadable file: {e}', note: 'Each check\'s detail is in English, as in the specification.',
+    unreadable: 'Unreadable file: {e}', note: 'Each check\'s detail is in English, as in the specification.', langs: 'Language',
   },
   fr: {
     title: 'Vérificateur Azoth — hors ligne', lead: 'Vérifie un dossier de preuve, un pack de preuve signé, un reçu et leurs horodatages entièrement dans cette page : rien n’est envoyé nulle part — la page s’interdit tout accès réseau. Les mêmes règles que la commande azoth-verify (SPEC.md).',
@@ -3579,12 +3610,16 @@ const TEXT = {
     keys: 'Les clés publiées du workspace (keys.jwks.json, à l’adresse /api/proof/keys/<workspace> — pour un dossier de la plateforme, /api/proof/platform-keys) — requises : un dossier ne se vérifie que sous une clé que vous avez choisie, jamais sous celle qu’il apporte',
     run: 'Vérifier', pass: 'OK', warn: 'À NOTER', fail: 'ÉCHEC', ok: 'VÉRIFIÉ — tout est intact.', ko: 'ÉCHEC — quelque chose ne se vérifie pas.',
     nothing: 'Choisissez un dossier ou un pack de preuve, ou collez un reçu.', noKeys: 'Un reçu se vérifie avec les clés du workspace : donnez un dossier qui les contient, ou keys.jwks.json.',
-    unreadable: 'Fichier illisible : {e}', note: 'Le détail de chaque contrôle est en anglais, comme dans la spécification.',
+    unreadable: 'Fichier illisible : {e}', note: 'Le détail de chaque contrôle est en anglais, comme dans la spécification.', langs: 'Langue',
   },
 };
-const lang = String(globalThis.navigator?.language ?? 'en').toLowerCase().startsWith('fr') ? 'fr' : 'en';
+// The browser's language first; the reader may switch (English | Français) — the checks' details stay in English.
+const pick = l => (String(l ?? 'en').toLowerCase().startsWith('fr') ? 'fr' : 'en');
+let lang = pick(globalThis.navigator?.language);
 const t = (k, v = {}) => TEXT[lang][k].replace(/\{(\w+)\}/g, (_, n) => String(v[n] ?? ''));
 const $ = id => document.getElementById(id);
+/** The last verdict shown, drawn again when the reader switches language. */
+let redraw = null;
 
 /** A chosen file's bytes (FileReader: every browser, and jsdom). */
 const bytesOf = file => new Promise((resolve, reject) => {
@@ -3595,6 +3630,7 @@ const bytesOf = file => new Promise((resolve, reject) => {
 });
 
 function show(checks, ok) {
+  redraw = () => show(checks, ok);
   const list = $('checks');
   list.replaceChildren(...checks.map(c => {
     const li = document.createElement('li');
@@ -3612,10 +3648,11 @@ function show(checks, ok) {
   verdict.className = ok ? 'pass' : 'fail';
 }
 
-function say(message) {
+function say(key, vars) {
+  redraw = () => say(key, vars);
   $('checks').replaceChildren();
   const verdict = $('verdict');
-  verdict.textContent = message;
+  verdict.textContent = t(key, vars);
   verdict.className = 'fail';
 }
 
@@ -3626,7 +3663,7 @@ async function run() {
   const receipt = $('receipt').value.trim();
   const packFile = $('pack').files?.[0];
   const publishedFiles = [...($('publishedRoots').files ?? [])];
-  if (!dossierFile && !receipt && !packFile) { say(t('nothing')); return; }
+  if (!dossierFile && !receipt && !packFile) { say('nothing'); return; }
   let files = null; let tsaRootPem; let jwks = null; let packBody = null; let publishedRoots = null;
   try {
     if (dossierFile) files = readZip(await bytesOf(dossierFile));
@@ -3640,12 +3677,12 @@ async function run() {
       if (read.error) throw new Error(`${f.name}: ${read.error}`);
       publishedRoots = [...(publishedRoots ?? []), ...read.roots];
     }
-  } catch (err) { say(t('unreadable', { e: err?.message ?? String(err) })); return; }
+  } catch (err) { say('unreadable', { e: err?.message ?? String(err) }); return; }
 
   // Keys the reader chose are the ones pinned: the dossier's signature is checked against them too.
   const checks = files ? [...verifyDossier(files, { tsaRootPem, keys: keysFile ? jwks : null, publishedRoots }).checks] : [];
   if (receipt) {
-    if (!jwks) { say(t('noKeys')); return; }
+    if (!jwks) { say('noKeys'); return; }
     let pack = null;
     try { pack = files?.['evidence.json'] ? JSON.parse(fromUtf8(files['evidence.json'])) : null; } catch { pack = null; }
     checks.push(...verifyReceipt(receipt, jwks, { pack }));
@@ -3655,9 +3692,16 @@ async function run() {
   show(checks, checks.every(c => c.ok));
 }
 
-document.documentElement.lang = lang;
-document.title = t('title');
-for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
+function apply() {
+  document.documentElement.lang = lang;
+  document.title = t('title');
+  for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
+  $('langs').setAttribute('aria-label', t('langs'));
+  for (const b of document.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === lang));
+  redraw?.();
+}
+for (const b of document.querySelectorAll('[data-lang]')) b.addEventListener('click', () => { lang = pick(b.dataset.lang); apply(); });
+apply();
 $('run').addEventListener('click', () => {
   $('run').disabled = true;
   run().finally(() => { $('run').disabled = false; });

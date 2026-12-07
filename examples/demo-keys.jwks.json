@@ -3,8 +3,8 @@
     {
       "kty": "OKP",
       "crv": "Ed25519",
-      "x": "TxL4NT4uOL6YSWiTOQcMpoMxrPUOSTCP2CYOdXYH0BU",
-      "kid": "B0emuhMJ9KbW77Srnk_s44-feo6fC3uytPo0dKm1iQ0",
+      "x": "CpeQz8tRTGyqJWWiDSp6vqIOW3gSvrZS_Xp8W_Zv4R4",
+      "kid": "Q6cr42scG8WenOlCGBfqki7Lfzm2yrmQA_5Vh1Uj7Es",
       "alg": "EdDSA",
       "use": "sig",
       "status": "active",

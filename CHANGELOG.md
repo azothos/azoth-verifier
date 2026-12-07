@@ -3,6 +3,30 @@
 All notable changes to `@azothos/verifier`. The version follows [Semantic Versioning](https://semver.org/);
 the compatibility policy is in [`README.md`](README.md#compatibility).
 
+## 3.1.0 — 2026-12-07
+
+### Added
+
+- **The signature binds `manifest.json` itself** (Check 12, step 5). `root_hash` covers every file the manifest
+  lists, not the manifest's own fields: until now `generated_at`, `format_version` and `regulatory_mapping_version`
+  could be edited in a dossier without the signature noticing. Azoth's producer now adds to the signed claims
+  `manifest`, the sha256 of `manifest.json`'s exact bytes; when a dossier carries it, a `manifest.json` changed after
+  signing **fails**, and the verdict states the date, format and mapping version that were signed. A dossier signed
+  before carries no such claim: a warning says those fields are not signed — it never fails, and the evidence they
+  describe stays bound. The claims stay format 2; a verifier before 3.1.0 ignores the new claim.
+- [`SPEC.md`](SPEC.md) says what the ZIP container is: an envelope — its local headers, timestamps, comments and
+  entry order are outside every check (Check 1).
+
+3.0.1 (the language switch below) was never published on its own: it ships within 3.1.0.
+
+## 3.0.1 — 2026-12-07
+
+### Added
+
+- **The browser page switches language.** `web/azoth-verify.html` opens in the browser's language (English or
+  French) and now offers **English | Français** at its top; a verdict already shown is drawn again in the language
+  chosen. Each check's detail stays in English, as in the specification. No check, rule or verdict changes.
+
 ## 3.0.0 — 2026-12-01
 
 ### Changed (breaking)

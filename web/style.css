@@ -19,3 +19,6 @@ li code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size
 .pass { color: var(--pass); } .warn { color: var(--warn); } .fail { color: var(--fail); }
 li.pass, li.warn, li.fail { color: var(--fg); }
 li.pass strong { color: var(--pass); } li.warn strong { color: var(--warn); } li.fail strong { color: var(--fail); }
+.langs { display: flex; gap: 6px; margin: 0; align-self: flex-end; }
+.langs button { margin-top: 0; padding: 4px 12px; border: 1px solid var(--line); background: transparent; color: var(--fg); font-weight: 500; }
+.langs button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }

@@ -10,12 +10,14 @@
  * dossier ships vouches only for itself, so a signature under it alone fails. From format 2 the
  * signed claims also commit what the dossier covers — its kind, the chain's head at export, the
  * count and range of the entries it lists, the filters of the export — and evidence.json must
- * match them.
+ * match them. When the claims carry `manifest` — the sha256 of manifest.json's exact bytes — the manifest's
+ * own fields (format_version, generated_at, regulatory_mapping_version), which root_hash does not cover, are
+ * bound too: a manifest.json edited after signing fails. Without it they are not signed, and that is said.
  *
  * Zero dependencies, zero network, no Azoth code: the rules are SPEC.md's, reimplemented here;
  * the cryptography is crypto.mjs's (node:crypto, or the web verifier's).
  */
-import { base64url, fromBase64, fromUtf8, utf8 } from './bytes.mjs';
+import { base64url, fromBase64, fromUtf8, hex, utf8 } from './bytes.mjs';
 import { digest, verifyEd25519 } from './crypto.mjs';
 import { keyTrustAt } from './keys.mjs';
 
@@ -130,6 +132,7 @@ export function verifyDossierSignature(files, rootHash, { keys = null, pack = nu
     return fail(`${SIGNATURE_FILE}: claims must be { v: 1 | 2, ws, root: sha256 hex, iat: seconds, … }`);
   }
   if (claims.v === 2 && !wellFormedV2(claims)) return fail(`${SIGNATURE_FILE}: format 2 claims must carry kind, head ({ seq, hash } or null), entries ({ count, first, last }) and filters (scalars)`);
+  if (claims.manifest !== undefined && !HEX64.test(String(claims.manifest))) return fail(`${SIGNATURE_FILE}: the manifest claim must be manifest.json’s sha256, in hex`);
   if (claims.root !== rootHash) return fail('the signature bears on another root_hash than this manifest’s');
   if (typeof pack?.workspaceId === 'string' && pack.workspaceId !== claims.ws) return fail(`signed for workspace ${claims.ws}, but evidence.json is workspace ${pack.workspaceId}’s`);
   if (platform && claims.ws !== 'platform') return fail('a platform package is signed by Azoth’s platform key (claims ws "platform")');
@@ -165,5 +168,29 @@ export function verifyDossierSignature(files, rootHash, { keys = null, pack = nu
   } else {
     out.push(...verifyCoverage(claims, pack));
   }
+  out.push(...verifyManifestClaim(claims, files));
   return out;
+}
+
+const shown = v => (typeof v === 'string' || typeof v === 'number' ? String(v) : 'absent');
+
+/**
+ * What the signature says of manifest.json itself. root_hash covers the files the manifest lists, not the manifest's
+ * own fields; the claim `manifest` (the sha256 of its exact bytes) binds them. Present: PASS when manifest.json is the
+ * one signed, byte for byte, else FAIL. Absent (a dossier signed before the claim existed): a warning that says those
+ * fields are not signed. Called once the signature itself verified.
+ */
+export function verifyManifestClaim(claims, files) {
+  const id = 'signature.manifest';
+  if (claims.manifest === undefined) {
+    return [{ id, ok: true, level: 'warn', detail: 'the signature binds every file the manifest lists, not manifest.json’s own fields: its generated_at, format_version and regulatory_mapping_version are not signed (a dossier signed before azoth-verify 3.1.0’s format) — an edit to them would go unnoticed; the evidence they describe is bound' }];
+  }
+  const raw = files['manifest.json'];
+  if (!raw) return [{ id, ok: false, detail: 'the signature commits a manifest.json the dossier does not carry' }];
+  if (hex(digest('sha256', raw)) !== claims.manifest) {
+    return [{ id, ok: false, detail: 'manifest.json is not the one signed: it was changed after signing — its date, format, mapping version or the files it lists' }];
+  }
+  let m = null;
+  try { m = JSON.parse(fromUtf8(raw)); } catch { m = null; }
+  return [{ id, ok: true, detail: `manifest.json is the one signed, byte for byte: generated_at ${shown(m?.generated_at)}, format_version ${shown(m?.format_version)}, regulatory_mapping_version ${shown(m?.regulatory_mapping_version)}` }];
 }

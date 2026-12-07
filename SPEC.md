@@ -111,7 +111,12 @@ and the page give the same verdict on the same bytes.
 ```
 
 For each entry in `files`, `sha256(bytes of that file)` must equal `sha256`.
-`manifest.json` is the index — it is **not** in its own `files` list.
+`manifest.json` is the index — it is **not** in its own `files` list. Its own fields (`format_version`,
+`generated_at`, `regulatory_mapping_version`) are bound by the signature's `manifest` claim (Check 12,
+step 5); `root_hash` does not cover them.
+
+The ZIP is only the envelope: its container bytes (local headers, timestamps, comments, the order of its
+entries) are outside every check — the evidence is the files it holds.
 
 ## Check 2 — `root_hash`
 
@@ -530,7 +535,8 @@ whole chain rewritten, with the manifest recomputed to match. It is a compact JW
   "head":    { "seq", "hash" } | null,              // the chain's last entry when the dossier was made
   "entries": { "count", "first", "last" },          // what evidence.json lists (seqs; null when none)
   "filters": { "<name>": string | number | boolean | null, ... },
-  "roots":   { "since", "proofs" } | null }         // optional: the hourly roots (Check 18, step 5)
+  "roots":   { "since", "proofs" } | null,         // optional: the hourly roots (Check 18, step 5)
+  "manifest": "<sha256 hex>" }                      // optional: manifest.json's exact bytes (step 5)
 ```
 
 `kind` is `evidence.json`'s `kind`, `audit` when it has none (a journal export). `entries` counts
@@ -538,8 +544,10 @@ whole chain rewritten, with the manifest recomputed to match. It is a compact JW
 `filters` are the export's own selection (a period, a decision reference's hash, an incident…).
 `roots`, which a producer that predates it leaves out, states what the export ships of the hourly
 platform roots — Check 18 reads it; every Azoth producer states it from 2026-11-22T00:00:00Z, and a dossier
-dated after that whose claims leave it out is said (Check 18, step 5). The claims stay format 2: a verifier
-before 2.4.0 refuses any other `v`, and would refuse every dossier made since. Format 1 claims are
+dated after that whose claims leave it out is said (Check 18, step 5). `manifest`, which a producer before
+azoth-verify 3.1.0's format leaves out, is the sha256 of `manifest.json`'s exact bytes. The claims stay format 2:
+a verifier before 2.4.0 refuses any other `v`, and would refuse every dossier made since; one before 3.1.0
+ignores `manifest`. Format 1 claims are
 `{ "v": 1, "ws", "root", "iat" }` only.
 
 1. `root` equals the manifest's `root_hash`; when `evidence.json` names its `workspaceId`, it equals
@@ -561,6 +569,12 @@ before 2.4.0 refuses any other `v`, and would refuse every dossier made since. F
    chain's head at export (hence how many later entries it does not hold) and the filters — so the
    reader sees what it leaves out. A format 1 signature binds every file but states none of this (a
    warning).
+5. **The manifest itself.** `root_hash` covers the files `manifest.json` lists, not `manifest.json`'s own
+   fields. With `manifest` in the claims (any format), it is 64 lowercase hex characters — else the
+   signature fails — and `sha256(bytes of manifest.json)` equals it: then `generated_at`,
+   `format_version` and `regulatory_mapping_version` are the ones signed, and the verifier states them; a
+   `manifest.json` changed after signing **fails**. Without `manifest`, those fields are not signed: a
+   warning says so (the evidence they describe stays bound by `root`).
 
 **Litigation dossier** (`evidence.json` kind `"litigation"`): Check 5 applies, its entries being
 the decisions a litigation hold designates (`hold.seqs`) and the hold's own sealed acts
@@ -910,7 +924,8 @@ A dossier **verifies** iff all of the following pass — a warning never fails i
 - Check 6 for every file supplied;
 - Check 11 and Check 13 for every entry that carries their seal;
 - Check 12, always: `signature.jws` present, by a key given to the verifier, its coverage matching
-  `evidence.json` — an unsigned dossier, or one signed only by a key it ships, does not verify;
+  `evidence.json` and, when it commits one, `manifest.json` the one signed — an unsigned dossier, or one
+  signed only by a key it ships, does not verify;
 - Check 14 for an `ai_footprint` dossier;
 - Check 15 when the pack carries `retention` or a journal retention act;
 - Check 16 for every entry whose core seals its time, actor type or trace;

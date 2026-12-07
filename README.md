@@ -13,7 +13,10 @@ is enough to write another verifier from scratch.
 
 A passing check proves:
 
-- **integrity** — every file of the dossier is the one listed in its manifest, byte for byte;
+- **integrity** — every file of the dossier is the one listed in its manifest, byte for byte, and
+  the manifest itself — its date, format and mapping version — is the one signed (from 3.1.0; a
+  dossier signed before says those fields are not signed). The ZIP is only an envelope: its
+  container bytes (headers, timestamps) are outside the evidence;
 - **order** — the sealed decisions form an unbroken hash chain: none was removed, inserted,
   reordered or edited;
 - **origin** — the dossier, and each receipt, is signed by the workspace's Ed25519 key — the one
@@ -67,7 +70,9 @@ JavaScript) in place of `src/crypto.mjs` (`node:crypto`). Both read keys and sig
 `src/keys.mjs` (SPEC.md, « Keys and signatures »), so they give the same verdict on the same bytes:
 a signature checked under a scheme that is not its key's type fails in both. `node scripts/build-web.mjs --check`
 confirms that the page is exactly what these sources build. The repository's `pages.yml` workflow
-publishes the same file on GitHub Pages, so the page can be opened from outside Azoth's domain.
+publishes the same file on GitHub Pages (https://azothos.github.io/azoth-verifier/), so the page can be
+opened from outside Azoth's domain; it is also a Hugging Face Space, unchanged, with the examples beside it:
+https://huggingface.co/spaces/Malaikasam/azoth-verify.
 
 ## Usage
 
@@ -127,7 +132,7 @@ The numbers are stable: a new check takes the next number.
 | 9 | A platform evidence package (Azoth's own controls, for its auditor) |
 | 10 | A call's receipt (`X-Azoth-Receipt`) |
 | 11 | Each decision's applicable law, decided again from its seal |
-| 12 | The dossier's signature (required) and the coverage it commits; litigation, exhaustion, risk-profile and regulator dossiers |
+| 12 | The dossier's signature (required), the coverage it commits and `manifest.json` itself; litigation, exhaustion, risk-profile and regulator dossiers |
 | 13 | Each decision's cost, recomputed from its sealed price |
 | 14 | An AI footprint statement |
 | 15 | The journal retention checkpoint: where the kept chain starts once the oldest entries were removed |

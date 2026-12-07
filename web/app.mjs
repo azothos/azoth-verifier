@@ -23,7 +23,7 @@ const TEXT = {
     keys: 'The workspace\'s published keys (keys.jwks.json, from /api/proof/keys/<workspace> — for a platform package, /api/proof/platform-keys) — required: a dossier verifies only under a key you chose, never one it ships',
     run: 'Verify', pass: 'PASS', warn: 'NOTE', fail: 'FAIL', ok: 'VERIFIED — everything is intact.', ko: 'FAILED — something does not verify.',
     nothing: 'Choose a dossier or an evidence pack, or paste a receipt.', noKeys: 'A receipt is checked against the workspace\'s keys: give a dossier that holds them, or keys.jwks.json.',
-    unreadable: 'Unreadable file: {e}', note: 'Each check\'s detail is in English, as in the specification.',
+    unreadable: 'Unreadable file: {e}', note: 'Each check\'s detail is in English, as in the specification.', langs: 'Language',
   },
   fr: {
     title: 'Vérificateur Azoth — hors ligne', lead: 'Vérifie un dossier de preuve, un pack de preuve signé, un reçu et leurs horodatages entièrement dans cette page : rien n’est envoyé nulle part — la page s’interdit tout accès réseau. Les mêmes règles que la commande azoth-verify (SPEC.md).',
@@ -34,12 +34,16 @@ const TEXT = {
     keys: 'Les clés publiées du workspace (keys.jwks.json, à l’adresse /api/proof/keys/<workspace> — pour un dossier de la plateforme, /api/proof/platform-keys) — requises : un dossier ne se vérifie que sous une clé que vous avez choisie, jamais sous celle qu’il apporte',
     run: 'Vérifier', pass: 'OK', warn: 'À NOTER', fail: 'ÉCHEC', ok: 'VÉRIFIÉ — tout est intact.', ko: 'ÉCHEC — quelque chose ne se vérifie pas.',
     nothing: 'Choisissez un dossier ou un pack de preuve, ou collez un reçu.', noKeys: 'Un reçu se vérifie avec les clés du workspace : donnez un dossier qui les contient, ou keys.jwks.json.',
-    unreadable: 'Fichier illisible : {e}', note: 'Le détail de chaque contrôle est en anglais, comme dans la spécification.',
+    unreadable: 'Fichier illisible : {e}', note: 'Le détail de chaque contrôle est en anglais, comme dans la spécification.', langs: 'Langue',
   },
 };
-const lang = String(globalThis.navigator?.language ?? 'en').toLowerCase().startsWith('fr') ? 'fr' : 'en';
+// The browser's language first; the reader may switch (English | Français) — the checks' details stay in English.
+const pick = l => (String(l ?? 'en').toLowerCase().startsWith('fr') ? 'fr' : 'en');
+let lang = pick(globalThis.navigator?.language);
 const t = (k, v = {}) => TEXT[lang][k].replace(/\{(\w+)\}/g, (_, n) => String(v[n] ?? ''));
 const $ = id => document.getElementById(id);
+/** The last verdict shown, drawn again when the reader switches language. */
+let redraw = null;
 
 /** A chosen file's bytes (FileReader: every browser, and jsdom). */
 const bytesOf = file => new Promise((resolve, reject) => {
@@ -50,6 +54,7 @@ const bytesOf = file => new Promise((resolve, reject) => {
 });
 
 function show(checks, ok) {
+  redraw = () => show(checks, ok);
   const list = $('checks');
   list.replaceChildren(...checks.map(c => {
     const li = document.createElement('li');
@@ -67,10 +72,11 @@ function show(checks, ok) {
   verdict.className = ok ? 'pass' : 'fail';
 }
 
-function say(message) {
+function say(key, vars) {
+  redraw = () => say(key, vars);
   $('checks').replaceChildren();
   const verdict = $('verdict');
-  verdict.textContent = message;
+  verdict.textContent = t(key, vars);
   verdict.className = 'fail';
 }
 
@@ -81,7 +87,7 @@ async function run() {
   const receipt = $('receipt').value.trim();
   const packFile = $('pack').files?.[0];
   const publishedFiles = [...($('publishedRoots').files ?? [])];
-  if (!dossierFile && !receipt && !packFile) { say(t('nothing')); return; }
+  if (!dossierFile && !receipt && !packFile) { say('nothing'); return; }
   let files = null; let tsaRootPem; let jwks = null; let packBody = null; let publishedRoots = null;
   try {
     if (dossierFile) files = readZip(await bytesOf(dossierFile));
@@ -95,12 +101,12 @@ async function run() {
       if (read.error) throw new Error(`${f.name}: ${read.error}`);
       publishedRoots = [...(publishedRoots ?? []), ...read.roots];
     }
-  } catch (err) { say(t('unreadable', { e: err?.message ?? String(err) })); return; }
+  } catch (err) { say('unreadable', { e: err?.message ?? String(err) }); return; }
 
   // Keys the reader chose are the ones pinned: the dossier's signature is checked against them too.
   const checks = files ? [...verifyDossier(files, { tsaRootPem, keys: keysFile ? jwks : null, publishedRoots }).checks] : [];
   if (receipt) {
-    if (!jwks) { say(t('noKeys')); return; }
+    if (!jwks) { say('noKeys'); return; }
     let pack = null;
     try { pack = files?.['evidence.json'] ? JSON.parse(fromUtf8(files['evidence.json'])) : null; } catch { pack = null; }
     checks.push(...verifyReceipt(receipt, jwks, { pack }));
@@ -110,9 +116,16 @@ async function run() {
   show(checks, checks.every(c => c.ok));
 }
 
-document.documentElement.lang = lang;
-document.title = t('title');
-for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
+function apply() {
+  document.documentElement.lang = lang;
+  document.title = t('title');
+  for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
+  $('langs').setAttribute('aria-label', t('langs'));
+  for (const b of document.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === lang));
+  redraw?.();
+}
+for (const b of document.querySelectorAll('[data-lang]')) b.addEventListener('click', () => { lang = pick(b.dataset.lang); apply(); });
+apply();
 $('run').addEventListener('click', () => {
   $('run').disabled = true;
   run().finally(() => { $('run').disabled = false; });
